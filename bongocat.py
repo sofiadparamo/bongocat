@@ -1,5 +1,5 @@
 # bongocat.py
-"""Always‑on‑top, borderless (no shadow), **resizable** Bongo Cat overlay for Windows 11.
+"""Always‑on‑top, borderless, **scroll‑to‑resize** Bongo Cat overlay for Windows 11.
 
 Required PNGs (same folder):
   • frame_idle.png  – idle pose
@@ -10,13 +10,12 @@ Run: `python bongocat.py`
 
 Controls
 ────────
-• Tap **any key** ⇒ cat alternates between the two tap frames.
-• No keys for *IDLE_TIMEOUT_MS* ⇒ cat returns to idle.
-• Drag the cat to move the window.
-• Drag the little triangle at the bottom‑right to resize the sprite.
-• Hit **Esc** while the window is focused to quit.
+• **Any key** → cat alternates between tap frames.
+• *Idle* — no keys for *IDLE_TIMEOUT_MS* → cat returns to idle.
+• **Drag** the cat to move the overlay.
+• **Mouse‑wheel** over the cat → zoom (up = bigger, down = smaller).
+• **Esc** quits.
 """
-
 from __future__ import annotations
 
 import tkinter as tk
@@ -26,34 +25,34 @@ from time import monotonic
 from PIL import Image, ImageTk  # pip install pillow
 from pynput import keyboard      # pip install pynput
 
-# ---------------------------- CONFIG ------------------------------------ #
+# ───────────────────────── CONFIG ────────────────────────── #
 IDLE_FRAME_FILE = "frame_idle.png"
 TAP_FRAME_FILES = ["frame1.png", "frame2.png"]
-IDLE_TIMEOUT_MS = 3000               # milliseconds → idle
-START_POSITION = (100, 100)          # screen coords
-TRANSPARENT_COLOR = "magenta"        # chroma‑key colour (must NOT appear in cat)
-MIN_SIZE = 64                        # px – stop shrinking below this
-GRIP_SIZE = 18                       # px – resize grip square
-# ------------------------------------------------------------------------ #
+IDLE_TIMEOUT_MS = 3000               # ms of no keys → idle
+START_POSITION = (100, 100)          # initial screen coords
+TRANSPARENT_COLOR = "magenta"        # colour keyed to transparency
+MIN_SIZE = 64                        # px lower bound
+SCALE_STEP = 1.1                     # wheel up × size by this
+# ─────────────────────────────────────────────────────────── #
 
 
 class BongoCatApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        # Window appearance (do NOT set -alpha, that hid the window)
+        # Window appearance (alpha disabled ‑‑ caused invisibility on some Win11 builds)
         self.root.configure(bg=TRANSPARENT_COLOR)
         self.root.attributes("-topmost", True)
         self.root.attributes("-transparentcolor", TRANSPARENT_COLOR)
 
-        # ---------------- Load sprites ---------------------------------- #
+        # ─── Load sprites ──────────────────────────────────────────── #
         self.base_idle = Image.open(Path(IDLE_FRAME_FILE))
         self.base_tap = [Image.open(Path(p)) for p in TAP_FRAME_FILES]
 
-        # Widget to show frames
+        # Display widget
         self.label = tk.Label(root, bg=TRANSPARENT_COLOR, borderwidth=0, highlightthickness=0)
         self.label.pack()
 
-        # Build initial PhotoImages
+        # Initial PhotoImages
         self.frames_idle: ImageTk.PhotoImage | None = None
         self.frames_tap: list[ImageTk.PhotoImage] = []
         self._current_index = 0
@@ -62,28 +61,22 @@ class BongoCatApp:
         self._rebuild_scaled_frames(w0, h0)
         self._show_idle()
 
-        # Place window at start position & correct size **before** removing borders
+        # Geometry before border removal
         self.root.geometry(f"{w0}x{h0}+{START_POSITION[0]}+{START_POSITION[1]}")
-        self.root.update_idletasks()  # ensure geometry is applied
+        self.root.update_idletasks()
+        self.root.overrideredirect(True)  # remove title bar & shadow
 
-        # Now strip title bar & shadow (doing it earlier made the window invisible on some Win 11 builds)
-        self.root.overrideredirect(True)
-
-        # ---------------- Movement ------------------------------------- #
+        # ─── Movement ──────────────────────────────────────────────── #
         self._dx = self._dy = 0
         self.label.bind("<ButtonPress-1>", self._start_move)
         self.label.bind("<B1-Motion>", self._do_move)
 
-        # ---------------- Resize grip ---------------------------------- #
-        self.grip = tk.Label(root, bg=TRANSPARENT_COLOR, cursor="size_nw_se")
-        self.grip.place(relx=1.0, rely=1.0, anchor="se", width=GRIP_SIZE, height=GRIP_SIZE)
-        self.grip.bind("<ButtonPress-1>", self._start_resize)
-        self.grip.bind("<B1-Motion>", self._do_resize)
+        # ─── Wheel to resize ───────────────────────────────────────── #
+        self.label.bind("<MouseWheel>", self._on_mouse_wheel)   # Windows
+        self.label.bind("<Button-4>", self._on_mouse_wheel)     # Linux scroll up
+        self.label.bind("<Button-5>", self._on_mouse_wheel)     # Linux scroll down
 
-        # React to window resizes to keep grip anchored
-        self.root.bind("<Configure>", self._on_configure)
-
-        # ---------------- Keyboard hook & idle ------------------------- #
+        # ─── Keyboard hook / idle timer ────────────────────────────── #
         self.listener = keyboard.Listener(on_press=self._on_key_press, daemon=True)
         self.listener.start()
 
@@ -93,7 +86,7 @@ class BongoCatApp:
         # Esc quits
         self.root.bind("<Escape>", lambda _e: self.close())
 
-    # ---------------- Key handling / idle ----------------------------- #
+    # ────────────────── Keyboard & idle ───────────────────────────── #
     def _on_key_press(self, _key):
         self.root.after(0, self._handle_tap)
 
@@ -114,34 +107,30 @@ class BongoCatApp:
         self._show_idle()
         self._idle_after_id = None
 
-    # ---------------- Movement ---------------------------------------- #
+    # ────────────────── Movement ──────────────────────────────────── #
     def _start_move(self, event):
         self._dx, self._dy = event.x, event.y
 
     def _do_move(self, event):
         self.root.geometry(f"+{event.x_root - self._dx}+{event.y_root - self._dy}")
 
-    # ---------------- Resizing ---------------------------------------- #
-    def _start_resize(self, event):
-        self._orig_w = self.root.winfo_width()
-        self._orig_h = self.root.winfo_height()
-        self._orig_x = event.x_root
-        self._orig_y = event.y_root
+    # ────────────────── Wheel resize ───────────────────────────────── #
+    def _on_mouse_wheel(self, event):
+        # Determine direction
+        if event.num == 4 or getattr(event, "delta", 0) > 0:
+            factor = SCALE_STEP
+        else:
+            factor = 1 / SCALE_STEP
 
-    def _do_resize(self, event):
-        dw = event.x_root - self._orig_x
-        dh = event.y_root - self._orig_y
-        new_w = max(MIN_SIZE, self._orig_w + dw)
-        new_h = max(MIN_SIZE, self._orig_h + dh)
+        new_w = max(MIN_SIZE, int(self.root.winfo_width() * factor))
+        new_h = max(MIN_SIZE, int(self.root.winfo_height() * factor))
         self.root.geometry(f"{new_w}x{new_h}+{self.root.winfo_x()}+{self.root.winfo_y()}")
-        # <Configure> will trigger rescaling
+        self._rebuild_scaled_frames(new_w, new_h)
+        self.label.configure(image=self.frames_idle if self._is_idle else self.frames_tap[self._current_index])
 
-    def _on_configure(self, _event):
-        # keep grip glued to bottom‑right
-        self.grip.place(relx=1.0, rely=1.0, anchor="se")
-
-    # ---------------- Image helpers ----------------------------------- #
+    # ────────────────── Image helpers ──────────────────────────────── #
     def _rebuild_scaled_frames(self, target_w: int, target_h: int):
+        """Rebuild idle/tap PhotoImages atomically to avoid TclError."""
         if target_w <= 0 or target_h <= 0:
             return
 
@@ -150,14 +139,18 @@ class BongoCatApp:
             ratio = min(target_w / w, target_h / h)
             return img.resize((int(w * ratio), int(h * ratio)), Image.LANCZOS)
 
-        self.frames_idle = ImageTk.PhotoImage(_scale(self.base_idle))
-        self.frames_tap = [ImageTk.PhotoImage(_scale(img)) for img in self.base_tap]
-        self.label.configure(image=self.frames_idle, width=self.frames_idle.width(), height=self.frames_idle.height())
+        new_idle = ImageTk.PhotoImage(_scale(self.base_idle))
+        new_tap = [ImageTk.PhotoImage(_scale(img)) for img in self.base_tap]
+
+        # Point label to a live image first, then swap refs
+        self.label.configure(image=new_idle, width=new_idle.width(), height=new_idle.height())
+        self.frames_idle = new_idle
+        self.frames_tap = new_tap
 
     def _show_idle(self):
         self.label.configure(image=self.frames_idle)
 
-    # ---------------- Cleanup ----------------------------------------- #
+    # ────────────────── Cleanup ─────────────────────────────────────── #
     def close(self):
         self.listener.stop()
         self.root.destroy()
