@@ -9,6 +9,8 @@ No contribution guides yet, but feel free to ask if you have any questions!
 
 **A floating, always-on-top Bongo Cat overlay for Windows 11** — perfect for streamers, music lovers, and anyone who wants a little keyboard-tapping cat cheering them on.
 
+<img width="410" alt="Screenshot 2025-07-09 034836" src="https://github.com/user-attachments/assets/5fb539a7-1f1c-4232-a079-2712c91342ea" />
+
 ---
 
 ## ✨ Features
