@@ -5,6 +5,7 @@ Required PNGs (same folder):
   • frame_idle.png  – idle pose
   • frame1.png      – tap pose 1
   • frame2.png      – tap pose 2
+  • bongoicon.png   – app logo (tray, window, installer)
 
 Run: `python bongocat.py`
 
@@ -17,26 +18,36 @@ Key Features
 • **Esc** quits.
 """
 from __future__ import annotations
+import os, sys, threading, json, winreg
 import tkinter as tk
+import tkinter.messagebox as messagebox
 from pathlib import Path
-from time import monotonic
-
-import threading, json, os, sys, winreg
-import pystray
 from PIL import Image, ImageTk  # pip install pillow
+import pystray
 from pynput import keyboard      # pip install pynput
 
-# ───────────── CONFIG & PERSISTENCE ────────────── #
-CONFIG_DIR  = Path(os.getenv("APPDATA")) / "BongoCat"
+# ───────────── LOGO & CONFIG ────────────── #
+appdata = os.getenv("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+CONFIG_DIR  = Path(appdata) / "BongoCat"
 CONFIG_FILE = CONFIG_DIR / "config.json"
+# ensure config folder exists
+try:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    print("✅ Created config dir at", CONFIG_DIR)
+except Exception as e:
+    print("❌ Failed to create config dir:", e)
+    messagebox.showerror("Config Error", f"Could not create {CONFIG_DIR}:\n{e}")
+
+
+LOGO_FILE = "bongoicon.png"
 
 DEFAULTS = {
     "scale":     1.0,
     "autostart": False,
 }
 
-def load_config():
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+def load_config() -> dict:
+    # load or fallback to defaults
     if CONFIG_FILE.exists():
         try:
             return json.loads(CONFIG_FILE.read_text())
@@ -44,9 +55,12 @@ def load_config():
             return DEFAULTS.copy()
     return DEFAULTS.copy()
 
-def save_config(cfg: dict):
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    CONFIG_FILE.write_text(json.dumps(cfg, indent=2))
+def save_config(cfg: dict) -> None:
+    try:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        CONFIG_FILE.write_text(json.dumps(cfg, indent=2))
+    except Exception as e:
+        messagebox.showerror("Error", f"Failed to save config: {e}")
 
 # ───────────── CONSTANTS ────────────── #
 IDLE_FRAME_FILE   = "frame_idle.png"
@@ -60,49 +74,58 @@ SCALE_STEP        = 1.1                 # mouse‑wheel scaling factor
 
 class BongoCatApp:
     def __init__(self, root: tk.Tk):
-        # Load & apply user preferences
+        # Load preferences & assets
         self.cfg = load_config()
         self._current_scale = self.cfg.get("scale", 1.0)
 
-        # Main window config
+        # Main window setup
         self.root = root
         self.root.configure(bg=TRANSPARENT_COLOR)
         self.root.attributes("-topmost", True)
         self.root.attributes("-transparentcolor", TRANSPARENT_COLOR)
 
+        # Window icon (Alt-Tab/taskbar)
+        try:
+            ico_img = Image.open(Path(LOGO_FILE))
+            ico = ImageTk.PhotoImage(ico_img)
+            self.root.iconphoto(False, ico)
+            self._window_icon_ref = ico
+        except Exception:
+            pass
+
         # Load sprites
         self.base_idle = Image.open(Path(IDLE_FRAME_FILE))
         self.base_tap  = [Image.open(Path(p)) for p in TAP_FRAME_FILES]
 
-        # Create tray icon with settings menu
+        # System tray icon & menu
         self._create_tray_icon()
 
-        # Display widget
-        self.label = tk.Label(root, bg=TRANSPARENT_COLOR, borderwidth=0, highlightthickness=0)
+        # Display label
+        self.label = tk.Label(root, bg=TRANSPARENT_COLOR, bd=0, highlightthickness=0)
         self.label.pack()
 
-        # Initial state
+        # State
         self.frames_idle: ImageTk.PhotoImage | None = None
         self.frames_tap: list[ImageTk.PhotoImage]  = []
         self._current_index = 0
         self._is_idle      = True
 
-        # Build first set of images & show
+        # Initial draw
         w = max(MIN_SIZE, int(self.base_idle.width  * self._current_scale))
         h = max(MIN_SIZE, int(self.base_idle.height * self._current_scale))
         self._rebuild_scaled_frames(w, h)
         self._show_idle()
 
-        # Position window then remove borders
+        # Position & borderless
         self.root.geometry(f"{self.frames_idle.width()}x{self.frames_idle.height()}+{START_POSITION[0]}+{START_POSITION[1]}")
         self.root.overrideredirect(True)
 
-        # Movement binding
+        # Drag binding
         self._dx = self._dy = 0
         self.label.bind("<ButtonPress-1>", self._start_move)
         self.label.bind("<B1-Motion>",   self._do_move)
 
-        # Wheel resize binding
+        # Scroll resize binding
         self.label.bind("<MouseWheel>", self._on_mouse_wheel)
         self.label.bind("<Button-4>",  self._on_mouse_wheel)
         self.label.bind("<Button-5>",  self._on_mouse_wheel)
@@ -113,34 +136,38 @@ class BongoCatApp:
         self._idle_after_id: int | None = None
         self._schedule_idle()
 
-        # Esc quits
-        self.root.bind("<Escape>", lambda _e: self.close())
+        # Quit on Esc
+        self.root.bind("<Escape>", lambda e: self.close())
 
-    # ─── System tray menu ─── #
+    # ─── System tray icon & menu ─── #
     def _create_tray_icon(self):
-        tray_img = self.base_idle.resize((16, 16), Image.LANCZOS)
+        # Load logo for tray (fallback to idle frame)
+        try:
+            logo = Image.open(Path(LOGO_FILE))
+        except Exception:
+            logo = self.base_idle
+        tray_img = logo.resize((16, 16), Image.LANCZOS)
         menu = pystray.Menu(
-            pystray.MenuItem(
-                "Increase size",
-                lambda icon, item: self.root.after(0, lambda: self._change_scale(0.1))
-            ),
-            pystray.MenuItem(
-                "Decrease size",
-                lambda icon, item: self.root.after(0, lambda: self._change_scale(-0.1))
-            ),
+            pystray.MenuItem("Increase size", lambda icon, item: self.root.after(0, lambda: self._change_scale(0.1))),
+            pystray.MenuItem("Decrease size", lambda icon, item: self.root.after(0, lambda: self._change_scale(-0.1))),
             pystray.MenuItem(
                 "Start on boot",
                 lambda icon, item: self.root.after(0, self._toggle_autostart_item),
                 checked=lambda item: self.cfg.get("autostart", False)
             ),
-            pystray.MenuItem(
-                "Exit",
-                lambda icon, item: self.root.after(0, self.close)
-            )
+            pystray.MenuItem("Open config folder", lambda icon, item: self._open_config_folder()),
+            pystray.MenuItem("Exit", lambda icon, item: self.root.after(0, self.close))
         )
-        # show menu on right-click by default; left-click triggers default item (increase size)
         self.tray = pystray.Icon("BongoCat", tray_img, "Bongo Cat", menu)
         threading.Thread(target=self.tray.run, daemon=True).start()
+
+    def _open_config_folder(self):
+        # Ensure it exists
+        try:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(CONFIG_DIR))
+        except Exception as e:
+            messagebox.showerror("Error", f"Cannot open config folder: {e}")
 
     def _toggle_autostart_item(self):
         new = not self.cfg.get("autostart", False)
@@ -164,18 +191,16 @@ class BongoCatApp:
                 pass
         key.Close()
 
-    # ─── Scale helper ─── #
+    # ─── Scaling ─── #
     def _change_scale(self, delta: float):
         self._current_scale = max(0.1, self._current_scale + delta)
-        target_w = max(MIN_SIZE, int(self.base_idle.width  * self._current_scale))
-        target_h = max(MIN_SIZE, int(self.base_idle.height * self._current_scale))
-        self._rebuild_scaled_frames(target_w, target_h)
+        w = max(MIN_SIZE, int(self.base_idle.width  * self._current_scale))
+        h = max(MIN_SIZE, int(self.base_idle.height * self._current_scale))
+        self._rebuild_scaled_frames(w, h)
         self._apply_window_size(self.frames_idle.width(), self.frames_idle.height())
 
     # ─── Keyboard / idle ─── #
-    def _on_key_press(self, _key):
-        self.root.after(0, self._handle_tap)
-
+    def _on_key_press(self, _key): self.root.after(0, self._handle_tap)
     def _handle_tap(self):
         if self._idle_after_id:
             self.root.after_cancel(self._idle_after_id)
@@ -184,69 +209,43 @@ class BongoCatApp:
         self._current_index ^= 1
         self.label.configure(image=self.frames_tap[self._current_index])
         self._schedule_idle()
-
-    def _schedule_idle(self):
-        self._idle_after_id = self.root.after(IDLE_TIMEOUT_MS, self._go_idle)
-
-    def _go_idle(self):
-        self._is_idle = True
-        self._show_idle()
-        self._idle_after_id = None
+    def _schedule_idle(self): self._idle_after_id = self.root.after(IDLE_TIMEOUT_MS, self._go_idle)
+    def _go_idle(self): self._is_idle, self._show_idle(); self._idle_after_id = None
 
     # ─── Movement ─── #
-    def _start_move(self, event):
-        self._dx, self._dy = event.x, event.y
+    def _start_move(self, e): self._dx, self._dy = e.x, e.y
+    def _do_move(self, e): self.root.geometry(f"+{e.x_root-self._dx}+{e.y_root-self._dy}")
 
-    def _do_move(self, event):
-        self.root.geometry(f"+{event.x_root - self._dx}+{event.y_root - self._dy}")
+    # ─── Wheel resize ─── #
+    def _on_mouse_wheel(self, ev):
+        up = (ev.num==4) or (getattr(ev,"delta",0)>0)
+        self._current_scale *= (SCALE_STEP if up else 1/SCALE_STEP)
+        w = max(MIN_SIZE,int(self.base_idle.width*self._current_scale))
+        h = max(MIN_SIZE,int(self.base_idle.height*self._current_scale))
+        self._rebuild_scaled_frames(w,h)
+        self._apply_window_size(self.frames_idle.width(),self.frames_idle.height())
+        self.label.configure(image=(self.frames_idle if self._is_idle else self.frames_tap[self._current_index]))
 
-    # ─── Wheel‑based resizing ─── #
-    def _on_mouse_wheel(self, event):
-        direction_up = (event.num == 4) or (getattr(event, "delta", 0) > 0)
-        factor = SCALE_STEP if direction_up else 1 / SCALE_STEP
-        self._current_scale *= factor
-        target_w = max(MIN_SIZE, int(self.base_idle.width  * self._current_scale))
-        target_h = max(MIN_SIZE, int(self.base_idle.height * self._current_scale))
-        self._rebuild_scaled_frames(target_w, target_h)
-        self._apply_window_size(self.frames_idle.width(), self.frames_idle.height())
-        self.label.configure(image=self.frames_idle if self._is_idle else self.frames_tap[self._current_index])
-
-    # ─── Helper: set window size keeping top‑left ─── #
-    def _apply_window_size(self, w: int, h: int):
-        self.root.geometry(f"{w}x{h}+{self.root.winfo_x()}+{self.root.winfo_y()}")
+    # ─── Helper: window size ─── #
+    def _apply_window_size(self,w,h): self.root.geometry(f"{w}x{h}+{self.root.winfo_x()}+{self.root.winfo_y()}")
 
     # ─── Sprite scaling ─── #
-    def _rebuild_scaled_frames(self, target_w: int, target_h: int):
-        ALPHA_THRESHOLD = 200
-        def _scale_and_clean(img: Image.Image):
-            w, h = img.size
-            ratio = max(1e-3, min(target_w / w, target_h / h))
-            scaled = img.resize((int(w * ratio), int(h * ratio)), Image.LANCZOS)
-            if scaled.mode != "RGBA":
-                scaled = scaled.convert("RGBA")
-            *rgb, alpha = scaled.split()
-            alpha = alpha.point(lambda v: 255 if v >= ALPHA_THRESHOLD else 0)
-            scaled.putalpha(alpha)
-            return scaled
-        new_idle = ImageTk.PhotoImage(_scale_and_clean(self.base_idle))
-        new_tap  = [ImageTk.PhotoImage(_scale_and_clean(img)) for img in self.base_tap]
-        self.label.configure(image=new_idle, width=new_idle.width(), height=new_idle.height())
-        self.frames_idle = new_idle
-        self.frames_tap  = new_tap
+    def _rebuild_scaled_frames(self,tgt_w,tgt_h):
+        TH=200
+        def clean(img):
+            w,h=img.size; r=max(1e-3,min(tgt_w/w,tgt_h/h)); s=img.resize((int(w*r),int(h*r)),Image.LANCZOS)
+            if s.mode!="RGBA": s=s.convert("RGBA")
+            *c,alpha=s.split(); alpha=alpha.point(lambda v:255 if v>=TH else 0); s.putalpha(alpha); return s
+        ni=ImageTk.PhotoImage(clean(self.base_idle)); nt=[ImageTk.PhotoImage(clean(i)) for i in self.base_tap]
+        self.label.configure(image=ni,width=ni.width(),height=ni.height()); self.frames_idle=ni; self.frames_tap=nt
 
-    def _show_idle(self):
-        self.label.configure(image=self.frames_idle)
+    def _show_idle(self): self.label.configure(image=self.frames_idle)
 
     # ─── Cleanup ─── #
     def close(self):
-        self.cfg["scale"] = self._current_scale
-        save_config(self.cfg)
-        if hasattr(self, "tray"):
-            self.tray.stop()
-        self.listener.stop()
-        self.root.destroy()
+        self.cfg["scale"] = self._current_scale; save_config(self.cfg)
+        if hasattr(self,"tray"): self.tray.stop()
+        self.listener.stop(); self.root.destroy()
 
 if __name__ == "__main__":
-    root = tk.Tk()
-    app  = BongoCatApp(root)
-    root.mainloop()
+    root=tk.Tk(); BongoCatApp(root); root.mainloop()
