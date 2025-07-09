@@ -1,3 +1,21 @@
+# bongocat.py
+"""Always‑on‑top, borderless, **scroll‑to‑resize** Bongo Cat overlay for Windows 11.
+
+Required PNGs (same folder):
+  • frame_idle.png  – idle pose
+  • frame1.png      – tap pose 1
+  • frame2.png      – tap pose 2
+
+Run: `python bongocat.py`
+
+Key Features
+────────────
+• **Any key** → cat alternates between tap frames.
+• After *IDLE_TIMEOUT_MS* ms of no keys → cat idles.
+• **Drag** the cat to move the overlay.
+• **Mouse‑wheel** over the cat → zoom (wheel up = bigger, wheel down = smaller).
+• **Esc** quits.
+"""
 from __future__ import annotations
 import tkinter as tk
 from pathlib import Path
@@ -30,7 +48,7 @@ def save_config(cfg: dict):
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     CONFIG_FILE.write_text(json.dumps(cfg, indent=2))
 
-# ───────────── EXISTING CONSTANTS ────────────── #
+# ───────────── CONSTANTS ────────────── #
 IDLE_FRAME_FILE   = "frame_idle.png"
 TAP_FRAME_FILES   = ["frame1.png", "frame2.png"]
 IDLE_TIMEOUT_MS   = 3000               # ms to idle
@@ -38,7 +56,7 @@ START_POSITION    = (100, 100)          # screen coords
 TRANSPARENT_COLOR = "magenta"          # key colour (keep out of sprites!)
 MIN_SIZE          = 64                  # px lower bound for width/height
 SCALE_STEP        = 1.1                 # mouse‑wheel scaling factor
-# ──────────────────────────────────────────────── #
+# ─────────────────────────────────────── #
 
 class BongoCatApp:
     def __init__(self, root: tk.Tk):
@@ -56,7 +74,7 @@ class BongoCatApp:
         self.base_idle = Image.open(Path(IDLE_FRAME_FILE))
         self.base_tap  = [Image.open(Path(p)) for p in TAP_FRAME_FILES]
 
-        # Create tray icon (settings & exit)
+        # Create tray icon with settings menu
         self._create_tray_icon()
 
         # Display widget
@@ -70,8 +88,8 @@ class BongoCatApp:
         self._is_idle      = True
 
         # Build first set of images & show
-        w = int(self.base_idle.width * self._current_scale)
-        h = int(self.base_idle.height * self._current_scale)
+        w = max(MIN_SIZE, int(self.base_idle.width  * self._current_scale))
+        h = max(MIN_SIZE, int(self.base_idle.height * self._current_scale))
         self._rebuild_scaled_frames(w, h)
         self._show_idle()
 
@@ -79,12 +97,12 @@ class BongoCatApp:
         self.root.geometry(f"{self.frames_idle.width()}x{self.frames_idle.height()}+{START_POSITION[0]}+{START_POSITION[1]}")
         self.root.overrideredirect(True)
 
-        # Movement
+        # Movement binding
         self._dx = self._dy = 0
         self.label.bind("<ButtonPress-1>", self._start_move)
         self.label.bind("<B1-Motion>",   self._do_move)
 
-        # Wheel resize
+        # Wheel resize binding
         self.label.bind("<MouseWheel>", self._on_mouse_wheel)
         self.label.bind("<Button-4>",  self._on_mouse_wheel)
         self.label.bind("<Button-5>",  self._on_mouse_wheel)
@@ -98,55 +116,37 @@ class BongoCatApp:
         # Esc quits
         self.root.bind("<Escape>", lambda _e: self.close())
 
-    # ─── System tray ─── #
+    # ─── System tray menu ─── #
     def _create_tray_icon(self):
-        # Icon must be 16x16 or 32x32
         tray_img = self.base_idle.resize((16, 16), Image.LANCZOS)
         menu = pystray.Menu(
-            pystray.MenuItem("Settings", lambda _: self.root.after(0, self._open_settings)),
-            pystray.MenuItem("Exit",     lambda _: self.root.after(0, self.close))
+            pystray.MenuItem(
+                "Increase size",
+                lambda icon, item: self.root.after(0, lambda: self._change_scale(0.1))
+            ),
+            pystray.MenuItem(
+                "Decrease size",
+                lambda icon, item: self.root.after(0, lambda: self._change_scale(-0.1))
+            ),
+            pystray.MenuItem(
+                "Start on boot",
+                lambda icon, item: self.root.after(0, self._toggle_autostart_item),
+                checked=lambda item: self.cfg.get("autostart", False)
+            ),
+            pystray.MenuItem(
+                "Exit",
+                lambda icon, item: self.root.after(0, self.close)
+            )
         )
+        # show menu on right-click by default; left-click triggers default item (increase size)
         self.tray = pystray.Icon("BongoCat", tray_img, "Bongo Cat", menu)
         threading.Thread(target=self.tray.run, daemon=True).start()
 
-    # ─── Settings window ─── #
-    def _open_settings(self):
-        win = tk.Toplevel(self.root)
-        win.title("Bongo Cat Settings")
-        win.resizable(False, False)
-
-        frm = tk.Frame(win, padx=10, pady=10)
-        frm.pack()
-
-        # Size controls
-        tk.Label(frm, text="Size:").grid(row=0, column=0, sticky="w")
-        tk.Button(frm, text="–", width=3,
-                  command=lambda: self._change_scale(-0.1)).grid(row=0, column=1, padx=(5,2))
-        tk.Button(frm, text="+", width=3,
-                  command=lambda: self._change_scale(+0.1)).grid(row=0, column=2, padx=(2,5))
-
-        # Autostart checkbox
-        var = tk.BooleanVar(value=self.cfg.get("autostart", False))
-        chk = tk.Checkbutton(frm, text="Start on Windows boot",
-                             variable=var,
-                             command=lambda: self._toggle_autostart(var.get()))
-        chk.grid(row=1, column=0, columnspan=3, pady=(10,0), sticky="w")
-
-        def on_close():
-            # Save prefs
-            self.cfg["scale"]     = self._current_scale
-            self.cfg["autostart"] = var.get()
-            save_config(self.cfg)
-            win.destroy()
-
-        win.protocol("WM_DELETE_WINDOW", on_close)
-
-    def _change_scale(self, delta: float):
-        self._current_scale = max(0.1, self._current_scale + delta)
-        target_w = max(MIN_SIZE, int(self.base_idle.width  * self._current_scale))
-        target_h = max(MIN_SIZE, int(self.base_idle.height * self._current_scale))
-        self._rebuild_scaled_frames(target_w, target_h)
-        self._apply_window_size(self.frames_idle.width(), self.frames_idle.height())
+    def _toggle_autostart_item(self):
+        new = not self.cfg.get("autostart", False)
+        self._toggle_autostart(new)
+        self.cfg["autostart"] = new
+        save_config(self.cfg)
 
     def _toggle_autostart(self, enabled: bool):
         key = winreg.OpenKey(
@@ -163,6 +163,14 @@ class BongoCatApp:
             except FileNotFoundError:
                 pass
         key.Close()
+
+    # ─── Scale helper ─── #
+    def _change_scale(self, delta: float):
+        self._current_scale = max(0.1, self._current_scale + delta)
+        target_w = max(MIN_SIZE, int(self.base_idle.width  * self._current_scale))
+        target_h = max(MIN_SIZE, int(self.base_idle.height * self._current_scale))
+        self._rebuild_scaled_frames(target_w, target_h)
+        self._apply_window_size(self.frames_idle.width(), self.frames_idle.height())
 
     # ─── Keyboard / idle ─── #
     def _on_key_press(self, _key):
@@ -197,10 +205,8 @@ class BongoCatApp:
         direction_up = (event.num == 4) or (getattr(event, "delta", 0) > 0)
         factor = SCALE_STEP if direction_up else 1 / SCALE_STEP
         self._current_scale *= factor
-
         target_w = max(MIN_SIZE, int(self.base_idle.width  * self._current_scale))
         target_h = max(MIN_SIZE, int(self.base_idle.height * self._current_scale))
-
         self._rebuild_scaled_frames(target_w, target_h)
         self._apply_window_size(self.frames_idle.width(), self.frames_idle.height())
         self.label.configure(image=self.frames_idle if self._is_idle else self.frames_tap[self._current_index])
@@ -222,10 +228,8 @@ class BongoCatApp:
             alpha = alpha.point(lambda v: 255 if v >= ALPHA_THRESHOLD else 0)
             scaled.putalpha(alpha)
             return scaled
-
         new_idle = ImageTk.PhotoImage(_scale_and_clean(self.base_idle))
         new_tap  = [ImageTk.PhotoImage(_scale_and_clean(img)) for img in self.base_tap]
-
         self.label.configure(image=new_idle, width=new_idle.width(), height=new_idle.height())
         self.frames_idle = new_idle
         self.frames_tap  = new_tap
@@ -235,10 +239,8 @@ class BongoCatApp:
 
     # ─── Cleanup ─── #
     def close(self):
-        # save config on exit
         self.cfg["scale"] = self._current_scale
         save_config(self.cfg)
-        # stop tray icon
         if hasattr(self, "tray"):
             self.tray.stop()
         self.listener.stop()
