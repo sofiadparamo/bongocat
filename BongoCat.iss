@@ -28,6 +28,8 @@ Source: "dist\bongocat.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "frame_idle.png";   DestDir: "{app}"; Flags: ignoreversion
 Source: "frame1.png";       DestDir: "{app}"; Flags: ignoreversion
 Source: "frame2.png";       DestDir: "{app}"; Flags: ignoreversion
+Source: "frame_meow.png";   DestDir: "{app}"; Flags: ignoreversion
+Source: "meow.wav";         DestDir: "{app}"; Flags: ignoreversion
 Source: "bongoicon.png";    DestDir: "{app}"; Flags: ignoreversion
 Source: "bongoicon.ico";    DestDir: "{app}"; Flags: ignoreversion
 

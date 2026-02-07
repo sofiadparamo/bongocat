@@ -31,7 +31,7 @@ No contribution guides yet, but feel free to ask if you have any questions!
 
 ### 🧪 Option A: Just run it
 
-Download `bongocat.exe` from the [Releases](https://github.com/yourusername/bongocat/releases) page and run it directly. You'll need to place the assets (.png and .ico files) in the same folder.
+Download `bongocat.exe` from the [Releases](https://github.com/sofiadparamo/bongocat/releases) page and run it directly. You'll need to place the assets (.png, .wav and .ico files) in the same folder.
 
 ### 🧙 Option B: Install it properly
 
@@ -55,7 +55,7 @@ Download and run `BongoCatSetup.exe` to:
 
 ```powershell
 # Build the EXE with embedded assets
-pyinstaller --onefile --noconsole --icon=bongoicon.ico --add-data "frame_idle.png;." --add-data "frame1.png;." --add-data "frame2.png;." --add-data "bongoicon.png;." bongocat.py
+pyinstaller --onefile --noconsole --icon=bongoicon.ico --add-data "frame_idle.png;." --add-data "frame1.png;." --add-data "frame2.png;." --add-data "frame_meow.png;." --add-data "bongoicon.png;." --add-data "meow.wav;." bongocat.py
 
 # Generate the installer
 & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" .\BongoCat.iss
@@ -83,6 +83,8 @@ Use the system tray menu to change options or open the config folder.
 | `frame_idle.png` | Idle pose                   |
 | `frame1.png`     | Tap frame 1                 |
 | `frame2.png`     | Tap frame 2                 |
+| `frame_meow.png` | Meowing frame               |
+| `meow.wav`       | Cat meow audio              |
 | `BongoCat.iss`   | Inno Setup installer script |
 | `BongoCat.spec`  | PyInstaller spec file       |
 

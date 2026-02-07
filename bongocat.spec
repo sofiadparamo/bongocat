@@ -5,7 +5,7 @@ a = Analysis(
     ['bongocat.py'],
     pathex=[],
     binaries=[],
-    datas=[('frame_idle.png', '.'), ('frame1.png', '.'), ('frame2.png', '.'), ('bongoicon.png', '.')],
+    datas=[('frame_idle.png', '.'), ('frame1.png', '.'), ('frame2.png', '.'), ('frame_meow.png', '.'), ('bongoicon.png', '.'), ('meow.wav', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
